@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
@@ -6,7 +7,18 @@ import pandas as pd
 import seaborn as sns
 from scipy.stats import kurtosis, skew
 
-from utils import FAULT_NAMES, SELECTED_RUNS, get_feature_columns, load_all_project_data
+# ensure project root is importable when running `python src/eda.py` directly
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from src.utils.data_loader import (
+    FAULT_NAMES,
+    META_COLS,
+    RUN_ID_COL,
+    get_feature_columns,
+    load_tep,
+)
 
 # pandas display options to show full tables (all 52 variables) in terminal without truncation
 pd.set_option("display.max_rows", None)
@@ -20,8 +32,8 @@ plt.rcParams["axes.titlesize"] = 11
 plt.rcParams["axes.labelsize"] = 10
 
 # project paths
-BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
+CACHE_DIR = BASE_DIR / "cache"
 OUTPUT_DIR = BASE_DIR / "wyniki_etap1_eda"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -40,13 +52,19 @@ def main():
     # ==========================================================================
     # 1. DATA LOADING AND DATASET OVERVIEW (Sections 2.4 and 4.1)
     # ==========================================================================
-    df_train, df_test = load_all_project_data(DATA_DIR, use_cache=True)
-    all_features, xmeas_cols, xmv_cols = get_feature_columns(df_train)
-
     # in testing dataset, faults are introduced at sample = 160 (8h mark)
     FAULT_START_SAMPLE = 160
     FAULTS_LIST = [4, 6, 8, 13, 15]
     ALL_CLASSES = [0] + FAULTS_LIST
+
+    df_train, df_test = load_tep(
+        data_dir=DATA_DIR,
+        faults=FAULTS_LIST,
+        n_runs=30,
+        seed=42,
+        cache_dir=CACHE_DIR,
+    )
+    all_features, xmeas_cols, xmv_cols = get_feature_columns(df_train)
 
     # 4 selected variables for detailed analysis (3 xmeas + 1 xmv)
     selected_vars = ["xmeas_1", "xmeas_7", "xmeas_9", "xmv_10"]
@@ -64,7 +82,8 @@ def main():
     print(f"Liczba obserwacji w zbiorze TESTOWYM    : {len(df_test):,} (6 klas x 30 symulacji x 960 próbek)")
     print(f"ŁĄCZNA liczba obserwacji w projekcie    : {len(df_train) + len(df_test):,}")
     print(f"Liczba wszystkich kolumn                : {df_train.shape[1]}")
-    print(f"  - Kolumny pomocnicze (metadane) [3]   : ['faultNumber', 'simulationRun', 'sample']")
+    meta_present = [c for c in META_COLS + [RUN_ID_COL] if c in df_train.columns]
+    print(f"  - Kolumny pomocnicze (metadane) [{len(meta_present)}]   : {meta_present}")
     print(f"  - Zmienne mierzone (xmeas)     [41]   : {xmeas_cols[0]} ... {xmeas_cols[-1]}")
     print(f"  - Sygnały sterujące (xmv)      [11]   : {xmv_cols[0]} ... {xmv_cols[-1]}")
     print(f"\nTypy danych w zbiorze:\n{df_train.dtypes.value_counts().to_string()}")
@@ -209,7 +228,7 @@ def main():
     for i, var in enumerate(selected_vars):
         # left column: Fault 0, 4, 8, 15
         for f_num in left_group:
-            first_run = SELECTED_RUNS[f_num][0]
+            first_run = int(df_test.loc[df_test["faultNumber"] == f_num, "simulationRun"].min())
             sub = df_test[(df_test["faultNumber"] == f_num) & (df_test["simulationRun"] == first_run)]
             lw = 1.6 if f_num == 0 else 1.2
             alpha = 0.95 if f_num == 0 else 0.8
@@ -223,7 +242,7 @@ def main():
 
         # right column: Fault 0, 6, 13
         for f_num in right_group:
-            first_run = SELECTED_RUNS[f_num][0]
+            first_run = int(df_test.loc[df_test["faultNumber"] == f_num, "simulationRun"].min())
             sub = df_test[(df_test["faultNumber"] == f_num) & (df_test["simulationRun"] == first_run)]
             lw = 1.6 if f_num == 0 else 1.5
             axes[i, 1].plot(sub["sample"], sub[var], label=FAULT_NAMES[f_num], color=palette_faults[f_num], lw=lw, alpha=0.9)
